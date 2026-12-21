@@ -1,26 +1,38 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import moment from 'moment';
-import { PcAccount, PcOperation, PC_ACCOUNT_LABELS } from '../../types/paymentCalendar';
-import PaymentMatrix, { fmt } from './PaymentMatrix';
-import PaymentOperations, {
-    draftToPayload,
-    getAccountLabel,
-    OperationDraft,
-} from './PaymentOperations';
+import {
+    PcAccount,
+    PcBalance,
+    PcMode,
+    PcOperation,
+    PC_ACCOUNTS,
+} from '../../types/paymentCalendar';
+import PaymentMatrix from './PaymentMatrix';
+import PaymentOperations from './PaymentOperations';
 import {
     MatrixRowConfig,
     getDefaultCategory,
     resolveCategoryForDirection,
 } from './pcMatrix';
 import { usePaymentCalendar } from './usePaymentCalendar';
+import {
+    formatDayMonth,
+    formatIsoDate,
+    formatMoney,
+    getAccountLabel,
+    isIsoDateInRange,
+    parseAmountInput,
+    toIsoDate,
+    validateOperationDraft,
+    OperationDraft,
+} from './pcUtils';
+import 'react-datepicker/dist/react-datepicker.css';
 import './PaymentCalendar.css';
 
-const ACCOUNTS = Object.keys(PC_ACCOUNT_LABELS) as PcAccount[];
+const ACCOUNTS = PC_ACCOUNTS;
 
-const toIsoDate = (value: Date): string => moment(value).format('YYYY-MM-DD');
-
-const emptyDraft = (): OperationDraft => ({
-    date: toIsoDate(new Date()),
+const emptyDraft = (date: string): OperationDraft => ({
+    date,
     direction: 'EXPENSE',
     category: getDefaultCategory('EXPENSE'),
     account: 'CASH',
@@ -40,58 +52,93 @@ const errorMessage = (err: unknown, fallback: string): string => {
 };
 
 const PaymentCalendar: React.FC = () => {
-    const [error, setError] = useState<string | null>(null);
-    const onError = useCallback((message: string) => setError(message), []);
-
     const {
         mode, setMode,
-        setCurrentDate,
+        currentDate, setCurrentDate,
         monthLabel,
         period,
-        operations, applyOperations,
+        operations,
         startingBalances, setStartingBalances,
-        loading, operationsLoading,
-        savingAccount, savingOperation, setSavingOperation,
-        createOperation, updateOperation, deleteOperation, saveStartingBalance,
-    } = usePaymentCalendar({ onError });
+        savedStartingBalances,
+        loading, operationsLoading, operationsError,
+        error, setError,
+        savingAccount,
+        createOperation, updateOperation, deleteOperation,
+        saveStartingBalance, resetStartingBalance,
+        reload,
+    } = usePaymentCalendar();
 
     const [draft, setDraft] = useState<OperationDraft | null>(null);
     const [editingId, setEditingId] = useState<number | null>(null);
+    const [savingOperation, setSavingOperation] = useState(false);
+    const [formError, setFormError] = useState<string | null>(null);
 
-    const handlePrev = useCallback(() => setCurrentDate((prev: Date) =>
+    const busySaving = savingOperation || savingAccount !== null;
+
+    const closeDraft = useCallback(() => {
+        setDraft(null);
+        setEditingId(null);
+        setFormError(null);
+    }, []);
+
+    const confirmDiscardDraft = useCallback((): boolean => {
+        if (draft === null) return true;
+        return window.confirm('Несохранённый черновик операции будет потерян. Продолжить?');
+    }, [draft]);
+
+    const navigate = useCallback((getNext: (prev: Date) => Date) => {
+        if (busySaving || !confirmDiscardDraft()) return;
+        closeDraft();
+        setCurrentDate(getNext);
+    }, [busySaving, closeDraft, confirmDiscardDraft, setCurrentDate]);
+
+    const handlePrev = useCallback(() => navigate(prev =>
         mode === 'MONTH'
             ? moment(prev).subtract(1, 'month').toDate()
             : moment(prev).subtract(7, 'days').toDate()
-    ), [mode, setCurrentDate]);
+    ), [mode, navigate]);
 
-    const handleNext = useCallback(() => setCurrentDate((prev: Date) =>
+    const handleNext = useCallback(() => navigate(prev =>
         mode === 'MONTH'
             ? moment(prev).add(1, 'month').toDate()
             : moment(prev).add(7, 'days').toDate()
-    ), [mode, setCurrentDate]);
+    ), [mode, navigate]);
 
-    const handleToday = useCallback(() => setCurrentDate(new Date()), [setCurrentDate]);
+    const handleToday = useCallback(() => navigate(() => new Date()), [navigate]);
+
+    const handleModeChange = useCallback((nextMode: PcMode) => {
+        if (nextMode === mode || busySaving) return;
+        if (!confirmDiscardDraft()) return;
+        closeDraft();
+        setMode(nextMode);
+    }, [busySaving, closeDraft, confirmDiscardDraft, mode, setMode]);
 
     const periodLabel = useMemo(() => {
         if (!period || period.mode === 'MONTH') return monthLabel;
-        return `${moment(period.periodStart).format('DD.MM')} — ${moment(period.periodEnd).format('DD.MM.YYYY')}`;
-    }, [period, monthLabel]);
+        return `${formatDayMonth(period.periodStart)} — ${formatIsoDate(period.periodEnd)}`;
+    }, [monthLabel, period]);
 
     const balanceByAccount = useMemo(() => {
-        const map: Record<string, { opening: number; net: number; closing: number }> = {};
-        period?.balances?.forEach(b => {
-            map[b.account] = { opening: b.opening, net: b.net, closing: b.closing };
+        const map: Record<string, PcBalance> = {};
+        period?.balances?.forEach(balance => {
+            map[balance.account] = balance;
         });
         return map;
     }, [period]);
 
-    const cashGapDaysCount = useMemo(
-        () => (period?.days ?? []).filter(d => d.cashGap).length,
-        [period]
-    );
+    const gapStats = useMemo(() => {
+        const gaps = (period?.days ?? []).filter(day => day.cashGap);
+        if (gaps.length === 0) return null;
+        const worst = gaps.reduce(
+            (min, day) => Math.min(min, day.cumulativeBalance),
+            gaps[0].cumulativeBalance
+        );
+        return { days: gaps.length, firstDate: gaps[0].date, worst };
+    }, [period]);
 
     /** Правка черновика. Смена направления подтягивает совместимую статью. */
     const handleDraftChange = useCallback((patch: Partial<OperationDraft>) => {
+        setFormError(null);
         setDraft(prev => {
             if (!prev) return prev;
             const next = { ...prev, ...patch };
@@ -106,13 +153,22 @@ const PaymentCalendar: React.FC = () => {
     }, []);
 
     const handleStartAdd = useCallback(() => {
+        if (savingOperation) return;
         setEditingId(null);
-        setDraft(emptyDraft());
+        setFormError(null);
+        setError(null);
+        // Дата по умолчанию всегда внутри открытого периода, а не «сегодня»
+        // (сегодня может быть в другом месяце, и операция исчезла бы из матрицы).
+        setDraft(emptyDraft(toIsoDate(currentDate)));
         scrollToOperations();
-    }, []);
+    }, [currentDate, savingOperation, setError]);
 
     const handleStartEdit = useCallback((operation: PcOperation) => {
+        if (savingOperation) return;
+        if (draft !== null && editingId !== operation.id && !confirmDiscardDraft()) return;
         setEditingId(operation.id);
+        setFormError(null);
+        setError(null);
         setDraft({
             date: operation.date,
             direction: operation.direction,
@@ -122,94 +178,177 @@ const PaymentCalendar: React.FC = () => {
             description: operation.description ?? '',
         });
         scrollToOperations();
-    }, []);
+    }, [confirmDiscardDraft, draft, editingId, savingOperation, setError]);
 
     const handleAddToCell = useCallback((date: string, row: MatrixRowConfig) => {
-        if (!row.direction) return;
+        if (!row.direction || savingOperation) return;
+        if (!confirmDiscardDraft()) return;
         setEditingId(null);
+        setFormError(null);
+        setError(null);
         setDraft({
-            ...emptyDraft(),
-            date,
+            ...emptyDraft(date),
             direction: row.direction,
             category: resolveCategoryForDirection(row.direction, row.category),
         });
         scrollToOperations();
-    }, []);
+    }, [confirmDiscardDraft, savingOperation, setError]);
 
     const handleCancel = useCallback(() => {
-        setDraft(null);
-        setEditingId(null);
-    }, []);
+        if (savingOperation) return;
+        closeDraft();
+    }, [closeDraft, savingOperation]);
 
     const handleSave = useCallback(async () => {
-        if (!draft) return;
-        const payload = draftToPayload(draft);
-        if (!payload) {
-            alert('Укажите сумму больше нуля');
+        if (!draft || savingOperation) return;
+        if (!period) {
+            setFormError('Данные периода ещё не загружены.');
             return;
         }
 
+        const validation = validateOperationDraft(draft);
+        if (!validation.payload) {
+            setFormError(validation.error || 'Проверьте заполнение операции.');
+            return;
+        }
+        if (!isIsoDateInRange(validation.payload.date, period.periodStart, period.periodEnd)) {
+            setFormError(
+                `Дата операции должна быть в пределах выбранного периода: ` +
+                `${formatIsoDate(period.periodStart)} — ${formatIsoDate(period.periodEnd)}.`
+            );
+            return;
+        }
+
+        setFormError(null);
+        setError(null);
         setSavingOperation(true);
         try {
             if (editingId === null) {
-                const created = await createOperation(payload);
-                // Локально добавляем операцию — матрица пересчитывается без
-                // повторного тяжёлого запроса к бэкенду.
-                applyOperations([...operations, created]);
+                await createOperation(validation.payload);
             } else {
-                const updated = await updateOperation(editingId, payload);
-                applyOperations(operations.map(op => (op.id === editingId ? updated : op)));
+                await updateOperation(editingId, validation.payload);
             }
-            setDraft(null);
-            setEditingId(null);
-            setError(null);
+            closeDraft();
+            // Перезагружаем период с сервера: так остатки по счетам, итоги и
+            // кассовый разрыв гарантированно пересчитаны одной и той же логикой.
+            await reload();
         } catch (err) {
-            alert(errorMessage(err, 'Ошибка при сохранении операции'));
             console.error(err);
+            setError(errorMessage(err, 'Ошибка при сохранении операции.'));
         } finally {
             setSavingOperation(false);
         }
-    }, [draft, editingId, operations, createOperation, updateOperation, applyOperations, setSavingOperation]);
+    }, [closeDraft, createOperation, draft, editingId, period, reload, savingOperation, setError, updateOperation]);
 
     const handleDelete = useCallback(async (id: number) => {
-        if (!window.confirm('Удалить эту операцию?')) return;
+        if (savingOperation) return;
+        const operation = operations.find(item => item.id === id);
+        const operationLabel = operation
+            ? `от ${formatIsoDate(operation.date)} на сумму ${formatMoney(operation.amount)} BYN`
+            : 'выбранную операцию';
+        if (!window.confirm(`Удалить ${operationLabel}?`)) return;
+
+        setError(null);
+        setSavingOperation(true);
         try {
             await deleteOperation(id);
-            applyOperations(operations.filter(op => op.id !== id));
+            if (editingId === id) closeDraft();
+            await reload();
         } catch (err) {
-            alert(errorMessage(err, 'Ошибка при удалении операции'));
             console.error(err);
+            setError(errorMessage(err, 'Ошибка при удалении операции.'));
+        } finally {
+            setSavingOperation(false);
         }
-    }, [operations, deleteOperation, applyOperations]);
+    }, [closeDraft, deleteOperation, editingId, operations, reload, savingOperation, setError]);
 
     const handleBalanceCommit = useCallback(async (account: PcAccount, rawValue: string) => {
+        if (savingAccount !== null) return;
+
         const trimmed = rawValue.trim();
-        if (trimmed === '') return;
-        const parsed = Number(trimmed.replace(',', '.'));
-        if (Number.isNaN(parsed)) return;
+        const savedRaw = (savedStartingBalances[account] ?? '').trim();
 
-        const currentOpening = balanceByAccount[account]?.opening;
-        if (currentOpening !== undefined && Number(currentOpening) === parsed) return;
+        if (trimmed === '') {
+            // Очистка поля не должна молча оставлять в силе старый явный остаток.
+            if (savedRaw !== '') {
+                setStartingBalances(prev => ({ ...prev, [account]: savedRaw }));
+                setError('Пустое значение не сбрасывает явный остаток. Нажмите «Сбросить», чтобы вернуть авторасчёт.');
+            }
+            return;
+        }
 
+        const parsed = parseAmountInput(trimmed);
+        if (parsed === null) {
+            setError('Остаток должен быть числом, не более двух знаков после запятой.');
+            setStartingBalances(prev => ({ ...prev, [account]: savedRaw }));
+            return;
+        }
+
+        // Сравниваем с ранее сохранённым явным значением, а не с расчётным
+        // opening: иначе любое снятие фокуса отправляло бы повторный POST.
+        const savedParsed = savedRaw === '' ? null : parseAmountInput(savedRaw);
+        if (savedParsed !== null && Math.abs(savedParsed - parsed) < 0.005) return;
+
+        setError(null);
         try {
             await saveStartingBalance(account, parsed);
         } catch (err) {
             console.error('Ошибка сохранения стартового остатка:', err);
-            alert('Не удалось сохранить стартовый остаток');
+            setError(errorMessage(err, 'Не удалось сохранить стартовый остаток.'));
+            setStartingBalances(prev => ({ ...prev, [account]: savedRaw }));
         }
-    }, [balanceByAccount, saveStartingBalance]);
+    }, [saveStartingBalance, savedStartingBalances, savingAccount, setError, setStartingBalances]);
 
-    const currentAccountClosing = balanceByAccount.CURRENT_ACCOUNT?.closing ?? 0;
-    const cashAccountClosing = balanceByAccount.CASH?.closing ?? 0;
+    const handleBalanceReset = useCallback(async (account: PcAccount) => {
+        if (savingAccount !== null || (savedStartingBalances[account] ?? '').trim() === '') return;
+        if (!window.confirm(`Сбросить явный остаток «${getAccountLabel(account)}» и вернуть авторасчёт?`)) return;
+
+        setError(null);
+        try {
+            await resetStartingBalance(account);
+        } catch (err) {
+            console.error('Ошибка сброса стартового остатка:', err);
+            setError(errorMessage(err, 'Не удалось сбросить стартовый остаток.'));
+        }
+    }, [resetStartingBalance, savedStartingBalances, savingAccount, setError]);
+
+    const handleRetry = useCallback(() => {
+        void reload();
+    }, [reload]);
 
     return (
-        <div className="report-container pc-container">
+        <div className="report-container pc-container" aria-busy={loading || operationsLoading}>
             <div className="pc-header">
                 <div className="month-navigation-inline">
-                    <button type="button" className="arrow-btn" onClick={handlePrev} title="Назад">&larr;</button>
-                    <span className="month-label">{periodLabel}</span>
-                    <button type="button" className="arrow-btn" onClick={handleNext} title="Вперёд">&rarr;</button>
-                    <button type="button" className="pc-today-btn" onClick={handleToday}>Сегодня</button>
+                    <button
+                        type="button"
+                        className="arrow-btn"
+                        onClick={handlePrev}
+                        disabled={busySaving}
+                        title="Назад"
+                        aria-label="Предыдущий период"
+                    >
+                        &larr;
+                    </button>
+                    <span className="month-label" aria-live="polite">{periodLabel}</span>
+                    <button
+                        type="button"
+                        className="arrow-btn"
+                        onClick={handleNext}
+                        disabled={busySaving}
+                        title="Вперёд"
+                        aria-label="Следующий период"
+                    >
+                        &rarr;
+                    </button>
+                    <button
+                        type="button"
+                        className="pc-today-btn"
+                        onClick={handleToday}
+                        disabled={busySaving}
+                    >
+                        Сегодня
+                    </button>
                 </div>
 
                 <div className="pc-header-right">
@@ -217,14 +356,18 @@ const PaymentCalendar: React.FC = () => {
                         <button
                             type="button"
                             className={mode === 'MONTH' ? 'active' : ''}
-                            onClick={() => setMode('MONTH')}
+                            aria-pressed={mode === 'MONTH'}
+                            disabled={busySaving}
+                            onClick={() => handleModeChange('MONTH')}
                         >
                             Месяц
                         </button>
                         <button
                             type="button"
                             className={mode === 'WEEK' ? 'active' : ''}
-                            onClick={() => setMode('WEEK')}
+                            aria-pressed={mode === 'WEEK'}
+                            disabled={busySaving}
+                            onClick={() => handleModeChange('WEEK')}
                         >
                             Неделя
                         </button>
@@ -232,72 +375,127 @@ const PaymentCalendar: React.FC = () => {
                 </div>
             </div>
 
-            {error && <div className="report-error pc-error">{error}</div>}
-            {loading && <div className="report-loading pc-error">Загрузка данных...</div>}
+            {error && (
+                <div className="report-error pc-error" role="alert">
+                    <span>{error}</span>
+                    <button
+                        type="button"
+                        className="pc-link-btn"
+                        onClick={handleRetry}
+                        disabled={loading}
+                    >
+                        Повторить
+                    </button>
+                </div>
+            )}
+            {loading && (
+                <div className="report-loading pc-loading" role="status">
+                    Загрузка данных...
+                </div>
+            )}
 
             {period && (
-                <div className="finance-summary-widgets-grid">
-                    <div className="summary-widget income">
+                <div className="finance-summary-widgets-grid pc-summary-grid">
+                    <div className="summary-widget income pc-summary-card">
                         <span className="widget-title">Общий остаток</span>
                         <span className={`widget-amount ${period.totalClosing >= 0 ? 'pc-positive' : 'pc-negative'}`}>
-                            {fmt(period.totalClosing)} BYN
+                            {formatMoney(period.totalClosing)} BYN
                         </span>
+                        <span className="pc-widget-caption">на {formatIsoDate(period.periodEnd)}</span>
                     </div>
 
-                    <div className="summary-widget">
-                        <span className="widget-title">Расчётный счёт</span>
-                        <span className={`widget-amount ${currentAccountClosing >= 0 ? 'pc-positive' : 'pc-negative'}`}>
-                            {fmt(currentAccountClosing)} BYN
-                        </span>
-                    </div>
+                    {ACCOUNTS.map(account => {
+                        const balance = balanceByAccount[account];
+                        const closing = balance?.closing;
+                        return (
+                            <div key={account} className="summary-widget pc-summary-card">
+                                <span className="widget-title">{getAccountLabel(account)}</span>
+                                <span className={`widget-amount ${(closing ?? 0) >= 0 ? 'pc-positive' : 'pc-negative'}`}>
+                                    {balance ? `${formatMoney(closing)} BYN` : '—'}
+                                </span>
+                                <span className="pc-widget-caption">на конец периода</span>
+                            </div>
+                        );
+                    })}
 
-                    <div className="summary-widget">
-                        <span className="widget-title">Касса (BYN)</span>
-                        <span className={`widget-amount ${cashAccountClosing >= 0 ? 'pc-positive' : 'pc-negative'}`}>
-                            {fmt(cashAccountClosing)} BYN
-                        </span>
-                    </div>
-
-                    <div className={`summary-widget expense${period.hasCashGap ? ' pc-gap-widget' : ''}`}>
+                    <div className={`summary-widget pc-summary-card pc-gap-summary ${gapStats ? 'expense pc-gap-widget' : 'pc-no-gap-widget'}`}>
                         <span className="widget-title">Кассовый разрыв</span>
-                        <span className={`widget-amount ${period.hasCashGap ? 'pc-negative' : 'pc-positive'}`}>
-                            {period.hasCashGap
-                                ? `⚠ ЕСТЬ (${cashGapDaysCount} дн.)`
-                                : 'НЕТ'}
+                        <span className={`widget-amount ${gapStats ? 'pc-negative' : 'pc-positive'}`}>
+                            {gapStats ? `⚠ ЕСТЬ (${gapStats.days} дн.)` : 'НЕТ'}
+                        </span>
+                        <span className="pc-widget-caption">
+                            {gapStats
+                                ? `с ${formatIsoDate(gapStats.firstDate)}, минимум ${formatMoney(gapStats.worst)} BYN`
+                                : 'остаток не опускается ниже нуля'}
                         </span>
                     </div>
                 </div>
             )}
 
-            {mode === 'MONTH' && (
+            {mode === 'MONTH' && period && (
                 <div className="pc-starting-balances">
-                    <span className="pc-sb-label">
-                        Стартовые остатки ({monthLabel}):
-                    </span>
-                    {ACCOUNTS.map(account => (
-                        <label key={account} className="pc-sb-item">
-                            <span>{getAccountLabel(account)}:</span>
-                            <input
-                                type="number"
-                                step="0.01"
-                                value={startingBalances[account] ?? ''}
-                                placeholder="0.00"
-                                disabled={savingAccount === account}
-                                onChange={e => setStartingBalances((prev: Record<string, string>) => ({
-                                    ...prev,
-                                    [account]: e.target.value,
-                                }))}
-                                onBlur={e => void handleBalanceCommit(account, e.target.value)}
-                                onKeyDown={e => {
-                                    if (e.key === 'Enter') {
-                                        (e.currentTarget as HTMLInputElement).blur();
-                                    }
-                                }}
-                                className="inline-input pc-sb-input"
-                            />
-                            <span className="pc-currency-tag">BYN</span>
-                        </label>
-                    ))}
+                    <div className="pc-sb-heading">
+                        <span className="pc-sb-label">
+                            Остатки на начало периода ({monthLabel}):
+                        </span>
+                        <span className="pc-sb-hint">
+                            Пустое поле — перенос из прошлого месяца. Значение в поле — явный остаток на 1-е число.
+                        </span>
+                    </div>
+                    <div className="pc-sb-items">
+                        {ACCOUNTS.map(account => {
+                            const saved = (savedStartingBalances[account] ?? '').trim();
+                            const opening = balanceByAccount[account]?.opening;
+                            const inputId = `pc-sb-${account}`;
+                            const actualId = `pc-sb-actual-${account}`;
+                            return (
+                                <div key={account} className="pc-sb-item">
+                                    <label htmlFor={inputId} className="pc-sb-account">
+                                        {getAccountLabel(account)}
+                                    </label>
+                                    <input
+                                        id={inputId}
+                                        type="text"
+                                        inputMode="decimal"
+                                        autoComplete="off"
+                                        value={startingBalances[account] ?? ''}
+                                        placeholder="Авто"
+                                        disabled={savingAccount !== null}
+                                        aria-describedby={actualId}
+                                        onChange={e => setStartingBalances(prev => ({
+                                            ...prev,
+                                            [account]: e.target.value,
+                                        }))}
+                                        onBlur={e => void handleBalanceCommit(account, e.target.value)}
+                                        onKeyDown={e => {
+                                            if (e.key === 'Enter') e.currentTarget.blur();
+                                        }}
+                                        className="inline-input pc-sb-input"
+                                    />
+                                    <span className="pc-currency-tag">BYN</span>
+                                    {saved !== '' ? (
+                                        <>
+                                            <span className="pc-sb-mode pc-sb-mode-manual">вручную</span>
+                                            <button
+                                                type="button"
+                                                className="pc-link-btn pc-sb-reset"
+                                                disabled={savingAccount !== null}
+                                                onClick={() => void handleBalanceReset(account)}
+                                                title="Сбросить явный остаток и вернуть авторасчёт"
+                                            >
+                                                Сбросить
+                                            </button>
+                                        </>
+                                    ) : (
+                                        <span className="pc-sb-mode">авто</span>
+                                    )}
+                                    <span id={actualId} className="pc-sb-actual">
+                                        на начало: {opening === undefined ? '—' : `${formatMoney(opening)} BYN`}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
 
@@ -312,15 +510,20 @@ const PaymentCalendar: React.FC = () => {
             <PaymentOperations
                 operations={operations}
                 loading={operationsLoading}
+                loadError={operationsError}
                 saving={savingOperation}
                 draft={draft}
                 editingId={editingId}
+                formError={formError}
+                periodStart={period?.periodStart}
+                periodEnd={period?.periodEnd}
                 onDraftChange={handleDraftChange}
                 onStartAdd={handleStartAdd}
                 onStartEdit={handleStartEdit}
                 onCancel={handleCancel}
                 onSave={handleSave}
                 onDelete={handleDelete}
+                onRetry={handleRetry}
             />
         </div>
     );

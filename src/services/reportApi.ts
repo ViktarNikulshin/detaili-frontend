@@ -234,4 +234,10 @@ export const reportAPI = {
      */
     savePaymentCalendarBalance: (year: number, month: number, account: string, amount: number) =>
         reportApi.post('/payment-calendar/balances', { year, month, account, amount }),
+
+    /**
+     * Сбросить явно заданный стартовый остаток счёта — вернуть авторасчёт переносом
+     */
+    deletePaymentCalendarBalance: (year: number, month: number, account: string) =>
+        reportApi.delete('/payment-calendar/balances', { params: { year, month, account } }),
 };

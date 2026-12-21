@@ -9,6 +9,9 @@ export type PcAccount = 'CASH' | 'NON_CASH' | 'CURRENT_ACCOUNT';
 /** Направление операции */
 export type PcDirection = 'INCOME' | 'EXPENSE';
 
+/** Режим отображения календаря */
+export type PcMode = 'MONTH' | 'WEEK';
+
 /**
  * Статья операции. Продажи товаров (розница/сопутствующие) сознательно
  * отсутствуют: в поступлениях только заказы и прочие поступления.
@@ -21,7 +24,7 @@ export type PcCategory =
     | 'SALARY'         // Зарплата (ФОТ)
     | 'MATERIALS'      // Материалы и химия
     | 'TAXES'          // Налоги
-    | 'ACQUIRING'      // Реклама (исторический код ACQUIRING, см. PC_CATEGORY_LABELS)
+    | 'ADVERTISING'    // Реклама
     | 'OTHER_EXPENSE'; // Прочие расходы
 
 export type PcSourceType = 'MANUAL' | 'ORDER_AUTO';
@@ -38,7 +41,7 @@ export interface PcPaymentTotals {
     salary: number;
     materials: number;
     taxes: number;
-    acquiring: number;
+    advertising: number;
     other: number;
     total: number;
 }
@@ -106,6 +109,9 @@ export const PC_ACCOUNT_LABELS: Record<PcAccount, string> = {
     CURRENT_ACCOUNT: 'Расчётный счёт',
 };
 
+/** Фиксированный порядок счетов в интерфейсе. */
+export const PC_ACCOUNTS: readonly PcAccount[] = ['CASH', 'NON_CASH', 'CURRENT_ACCOUNT'];
+
 export const PC_CATEGORY_LABELS: Record<PcCategory, string> = {
     CLIENT_ORDER: 'Заказы',
     OTHER_INCOME: 'Прочие поступления',
@@ -114,7 +120,7 @@ export const PC_CATEGORY_LABELS: Record<PcCategory, string> = {
     SALARY: 'Зарплата (ФОТ)',
     MATERIALS: 'Материалы и химия',
     TAXES: 'Налоги',
-    ACQUIRING: 'Реклама',
+    ADVERTISING: 'Реклама',
     OTHER_EXPENSE: 'Прочие расходы',
 };
 
@@ -124,25 +130,5 @@ export const PC_CATEGORY_LABELS: Record<PcCategory, string> = {
  */
 export const PC_INCOME_CATEGORIES: PcCategory[] = ['OTHER_INCOME'];
 export const PC_EXPENSE_CATEGORIES: PcCategory[] = [
-    'RENT', 'UTILITIES', 'SALARY', 'MATERIALS', 'TAXES', 'ACQUIRING', 'OTHER_EXPENSE',
+    'RENT', 'UTILITIES', 'SALARY', 'MATERIALS', 'TAXES', 'ADVERTISING', 'OTHER_EXPENSE',
 ];
-
-/**
- * В какие поля агрегата попадает каждая статья при пересчёте матрицы.
- * Нужно для оптимистичного пересчёта: матрица обновляется локально,
- * не дожидаясь повторного запроса к бэкенду.
- */
-export const PC_CATEGORY_BUCKET: Record<
-    PcCategory,
-    { group: 'income' | 'payment'; field: string }
-> = {
-    CLIENT_ORDER: { group: 'income', field: 'orders' },
-    OTHER_INCOME: { group: 'income', field: 'other' },
-    RENT: { group: 'payment', field: 'rent' },
-    UTILITIES: { group: 'payment', field: 'utilities' },
-    SALARY: { group: 'payment', field: 'salary' },
-    MATERIALS: { group: 'payment', field: 'materials' },
-    TAXES: { group: 'payment', field: 'taxes' },
-    ACQUIRING: { group: 'payment', field: 'acquiring' },
-    OTHER_EXPENSE: { group: 'payment', field: 'other' },
-};

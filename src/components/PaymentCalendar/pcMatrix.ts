@@ -117,13 +117,13 @@ export const MATRIX_SECTIONS: MatrixSectionConfig[] = [
                 getTotalValue: p => p.paymentsTotal.taxes,
             },
             {
-                key: 'out-acquiring',
+                key: 'out-advertising',
                 label: 'Реклама',
                 rowType: 'expense',
                 direction: 'EXPENSE',
-                category: 'ACQUIRING',
-                getDayValue: d => d.payments.acquiring,
-                getTotalValue: p => p.paymentsTotal.acquiring,
+                category: 'ADVERTISING',
+                getDayValue: d => d.payments.advertising,
+                getTotalValue: p => p.paymentsTotal.advertising,
             },
             {
                 key: 'out-other',
