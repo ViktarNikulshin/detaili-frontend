@@ -87,6 +87,8 @@ export interface PcOperation {
     account: PcAccount;
     amount: number;
     description?: string;
+    /** Факт проведения платежа или поступления средств. */
+    executed: boolean;
     sourceType: PcSourceType;
     orderId?: number;
     orderClient?: string;

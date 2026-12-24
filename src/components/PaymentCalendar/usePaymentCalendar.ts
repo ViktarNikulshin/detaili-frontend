@@ -165,6 +165,16 @@ export const usePaymentCalendar = () => {
         await reportAPI.deletePaymentCalendarOperation(id);
     }, []);
 
+    /**
+     * Меняет только признак проведения. Остатки и кассовый разрыв не зависят
+     * от этой отметки, поэтому период перезагружать не нужно.
+     */
+    const setOperationExecuted = useCallback(async (id: number, executed: boolean) => {
+        const response = await reportAPI.setPaymentCalendarOperationExecuted(id, executed);
+        setOperations(prev => prev.map(op => (op.id === id ? response.data : op)));
+        return response.data;
+    }, []);
+
     const saveStartingBalance = useCallback(async (account: PcAccount, amount: number) => {
         const { date } = requestRef.current;
         const calendarDate = moment(date);
@@ -211,7 +221,7 @@ export const usePaymentCalendar = () => {
         error, setError,
         savingAccount,
         // записи
-        createOperation, updateOperation, deleteOperation,
+        createOperation, updateOperation, deleteOperation, setOperationExecuted,
         saveStartingBalance, resetStartingBalance,
         reload,
     };

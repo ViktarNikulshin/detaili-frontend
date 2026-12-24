@@ -169,6 +169,7 @@ interface Props {
     onCancel: () => void;
     onSave: () => void;
     onDelete: (id: number) => void;
+    onToggleExecuted: (operation: PcOperation, executed: boolean) => Promise<boolean>;
     onRetry: () => void;
 }
 
@@ -188,10 +189,12 @@ const PaymentOperations = memo<Props>(({
     onCancel,
     onSave,
     onDelete,
+    onToggleExecuted,
     onRetry,
 }) => {
     const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('ALL');
     const [accountFilter, setAccountFilter] = useState<AccountFilter>('ALL');
+    const [togglingIds, setTogglingIds] = useState<number[]>([]);
 
     const filtered = useMemo(
         () => operations.filter(op => {
@@ -210,6 +213,17 @@ const PaymentOperations = memo<Props>(({
     const resetFilters = () => {
         setDirectionFilter('ALL');
         setAccountFilter('ALL');
+    };
+
+    const handleToggleExecuted = async (operation: PcOperation, executed: boolean) => {
+        setTogglingIds(prev => [...prev, operation.id]);
+        try {
+            await onToggleExecuted(operation, executed);
+        } catch {
+            // Ошибку уже показывает родительский компонент в общем баннере.
+        } finally {
+            setTogglingIds(prev => prev.filter(id => id !== operation.id));
+        }
     };
 
     const emptyMessage = hasActiveFilters
@@ -294,13 +308,19 @@ const PaymentOperations = memo<Props>(({
                 >
                     <thead>
                         <tr>
-                            <th scope="col" style={{ width: '11%' }}>Дата</th>
-                            <th scope="col" style={{ width: '9%' }}>Тип</th>
-                            <th scope="col" style={{ width: '17%' }}>Статья</th>
-                            <th scope="col" style={{ width: '14%' }}>Счёт</th>
+                            <th scope="col" style={{ width: '10%' }}>Дата</th>
+                            <th scope="col" style={{ width: '8%' }}>Тип</th>
+                            <th scope="col" style={{ width: '16%' }}>Статья</th>
+                            <th scope="col" style={{ width: '13%' }}>Счёт</th>
                             <th scope="col" style={{ width: '11%' }}>Сумма (BYN)</th>
-                            <th scope="col" style={{ width: '24%' }}>Описание</th>
-                            <th scope="col" style={{ width: '14%' }}>Действия</th>
+                            <th scope="col" style={{ width: '22%' }}>Описание</th>
+                            <th
+                                scope="col"
+                                style={{ width: '20%' }}
+                                title="Чекбокс «проведено» отмечает факт проведения платежа или поступления"
+                            >
+                                Действия
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
@@ -364,6 +384,20 @@ const PaymentOperations = memo<Props>(({
                                         {op.description || ''}
                                     </td>
                                     <td className="action-icons-cell">
+                                        <label
+                                            className={`pc-executed-toggle${togglingIds.includes(op.id) ? ' pc-executed-pending' : ''}`}
+                                            title="Факт проведения платежа или поступления средств"
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                className="pc-executed-checkbox"
+                                                checked={Boolean(op.executed)}
+                                                disabled={loading || saving || togglingIds.includes(op.id)}
+                                                onChange={e => void handleToggleExecuted(op, e.target.checked)}
+                                                aria-label={`Операция от ${formatIsoDate(op.date)} на сумму ${formatMoney(op.amount)} BYN проведена`}
+                                            />
+                                            <span className="pc-executed-label">проведено</span>
+                                        </label>
                                         {isAuto ? (
                                             <span
                                                 className="text-muted"

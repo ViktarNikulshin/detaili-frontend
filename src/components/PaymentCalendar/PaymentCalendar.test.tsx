@@ -17,6 +17,7 @@ jest.mock('../../services/reportApi', () => ({
         savePaymentCalendarOperation: jest.fn(),
         updatePaymentCalendarOperation: jest.fn(),
         deletePaymentCalendarOperation: jest.fn(),
+        setPaymentCalendarOperationExecuted: jest.fn(),
         savePaymentCalendarBalance: jest.fn(),
         deletePaymentCalendarBalance: jest.fn(),
     },
@@ -97,6 +98,17 @@ const makePeriod = (afterAdvertisingExpense: boolean): PcPeriod => {
 
 const initialPeriod = makePeriod(false);
 const updatedPeriod = makePeriod(true);
+const manualOperation = {
+    id: 11,
+    date: FIRST_DATE,
+    direction: 'EXPENSE' as const,
+    category: 'RENT' as const,
+    account: 'CASH' as const,
+    amount: 1200,
+    description: 'Аренда за декабрь',
+    sourceType: 'MANUAL' as const,
+    executed: false,
+};
 
 const flushUpdates = async () => {
     await act(async () => {
@@ -248,6 +260,33 @@ describe('PaymentCalendar', () => {
         fireEvent.focusOut(explicitInput);
         await Promise.resolve();
         expect(api.savePaymentCalendarBalance).not.toHaveBeenCalled();
+        await flushUpdates();
+    });
+
+    it('отмечает факт проведения операции чекбоксом в колонке «Действия»', async () => {
+        api.getPaymentCalendarOperations.mockReturnValue(ok([manualOperation]));
+        api.setPaymentCalendarOperationExecuted.mockReturnValue(
+            ok({ ...manualOperation, executed: true })
+        );
+
+        render(<PaymentCalendar />);
+        await screen.findByText('Общий остаток');
+        await waitFor(() => {
+            expect(screen.getByText('Аренда за декабрь')).toBeInTheDocument();
+        });
+
+        const checkbox = screen.getByRole('checkbox', { name: /проведена/ });
+        expect(checkbox).not.toBeChecked();
+        expect(checkbox).toBeEnabled();
+
+        fireEvent.click(checkbox);
+
+        await waitFor(() => {
+            expect(api.setPaymentCalendarOperationExecuted).toHaveBeenCalledWith(11, true);
+        });
+        await waitFor(() => {
+            expect(screen.getByRole('checkbox', { name: /проведена/ })).toBeChecked();
+        });
         await flushUpdates();
     });
 });

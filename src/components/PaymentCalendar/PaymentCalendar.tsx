@@ -63,7 +63,7 @@ const PaymentCalendar: React.FC = () => {
         loading, operationsLoading, operationsError,
         error, setError,
         savingAccount,
-        createOperation, updateOperation, deleteOperation,
+        createOperation, updateOperation, deleteOperation, setOperationExecuted,
         saveStartingBalance, resetStartingBalance,
         reload,
     } = usePaymentCalendar();
@@ -312,6 +312,21 @@ const PaymentCalendar: React.FC = () => {
         }
     }, [resetStartingBalance, savedStartingBalances, savingAccount, setError]);
 
+    const handleToggleExecuted = useCallback(async (
+        operation: PcOperation,
+        executed: boolean
+    ): Promise<boolean> => {
+        setError(null);
+        try {
+            await setOperationExecuted(operation.id, executed);
+            return true;
+        } catch (err) {
+            console.error('Ошибка изменения факта проведения операции:', err);
+            setError(errorMessage(err, 'Не удалось изменить факт проведения операции.'));
+            return false;
+        }
+    }, [setError, setOperationExecuted]);
+
     const handleRetry = useCallback(() => {
         void reload();
     }, [reload]);
@@ -523,6 +538,7 @@ const PaymentCalendar: React.FC = () => {
                 onCancel={handleCancel}
                 onSave={handleSave}
                 onDelete={handleDelete}
+                onToggleExecuted={handleToggleExecuted}
                 onRetry={handleRetry}
             />
         </div>

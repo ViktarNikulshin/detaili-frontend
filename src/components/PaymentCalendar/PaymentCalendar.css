@@ -814,6 +814,41 @@
     color: #0b5d8a;
 }
 
+.pc-container .pc-executed-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 8px;
+    color: #35535a;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.pc-container .pc-executed-toggle.pc-executed-pending {
+    opacity: 0.55;
+}
+
+.pc-container .pc-executed-checkbox {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: #0b6b45;
+    cursor: pointer;
+}
+
+.pc-container .pc-executed-checkbox:disabled {
+    cursor: default;
+}
+
+.pc-container .pc-executed-label {
+    line-height: 1;
+}
+
 .pc-container .action-icons-cell {
     padding: 6px !important;
     text-align: center;

@@ -224,6 +224,12 @@ export const reportAPI = {
         reportApi.delete(`/payment-calendar/operations/${id}`),
 
     /**
+     * Отметить факт проведения операции, не меняя её остальные поля
+     */
+    setPaymentCalendarOperationExecuted: (id: number, executed: boolean) =>
+        reportApi.patch<PcOperation>(`/payment-calendar/operations/${id}/executed`, { executed }),
+
+    /**
      * Явные стартовые остатки месяца по счетам
      */
     getPaymentCalendarBalances: (year: number, month: number) =>
